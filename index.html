@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#3b7d4f">
+<title>Dragon Trainer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="lib/chessground.base.css">
+<link rel="stylesheet" href="lib/chessground.brown.css">
+<link rel="stylesheet" href="lib/chessground.cburnett.css">
+<style>
+  :root {
+    --bg: #f4f2ee; --panel: #ffffff; --text: #222; --muted: #777; --border: #ddd6cc;
+    --accent: #3b7d4f; --accent-soft: #e3f1e7; --err: #b3261e; --err-soft: #fbe5e3;
+    --current: #f0c36d; --var: #6a6a6a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1e1d1b; --panel: #2a2926; --text: #e8e6e1; --muted: #9a968e; --border: #3d3b37;
+      --accent: #6cbf84; --accent-soft: #23382a; --err: #f08a80; --err-soft: #3d2422;
+      --current: #8a6a2a; --var: #a8a49b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  button, select {
+    font: inherit; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel); color: var(--text); cursor: pointer; touch-action: manipulation;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  #modes { display: flex; gap: 4px; }
+  #modes button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  select { max-width: 100%; flex: 1 1 260px; }
+  main { display: flex; flex-wrap: wrap; gap: 20px; padding: 16px; justify-content: center; align-items: flex-start; }
+  #board-wrap { width: min(calc(100vw - 32px), 600px, calc(100vh - 110px)); min-width: 280px; aspect-ratio: 1; }
+  #board { width: 100%; height: 100%; }
+  aside { flex: 1 1 300px; max-width: 480px; display: flex; flex-direction: column; gap: 10px; }
+  section { display: flex; flex-direction: column; gap: 10px; }
+  [hidden] { display: none !important; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  #moves {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+    max-height: 42vh; overflow-y: auto;
+  }
+  .move { display: inline-block; padding: 1px 4px; margin: 1px 0; border-radius: 4px; cursor: pointer; }
+  .move:hover { background: var(--accent-soft); }
+  .move.current { background: var(--current); }
+  .move.has-comment { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+  .variation { margin: 4px 0 4px 10px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--var); font-size: 0.93em; }
+  .comment-box {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    white-space: pre-line; min-height: 3em;
+  }
+  .comment-box .empty { color: var(--muted); font-style: italic; }
+  .comment-box strong { display: block; margin-bottom: 2px; }
+  .comment-box p { margin: 0 0 10px; }
+  .comment-box p:last-child { margin-bottom: 0; }
+  #train-info { font-weight: 600; }
+  #train-status { padding: 10px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); min-height: 2.8em; }
+  #train-status.ok { background: var(--accent-soft); border-color: var(--accent); }
+  #train-status.err { background: var(--err-soft); border-color: var(--err); color: var(--err); }
+  #btn-comments.has { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  #train-moves { color: var(--muted); font-size: 0.9em; }
+  #loading { text-align: center; color: var(--muted); margin: 0; padding: 10px 16px 0; }
+
+  @media (max-width: 700px) {
+    header { padding: 8px; gap: 6px; }
+    #modes { flex: 1 1 100%; }
+    #modes button { flex: 1; padding: 9px 4px; font-size: 14px; }
+    select { flex: 1 1 100%; padding: 8px; }
+    main { padding: 8px; gap: 10px; }
+    #board-wrap { width: calc(100vw - 16px); min-width: 0; }
+    aside { flex-basis: 100%; max-width: none; }
+    .row button, #btn-comments { flex: 1; padding: 10px 8px; }
+    #moves { max-height: 32vh; order: 1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <nav id="modes">
+    <button data-mode="study" class="active">Studio</button>
+    <button data-mode="chapter">Training capitolo</button>
+    <button data-mode="mixed">Training misto</button>
+  </nav>
+  <select id="chapter"></select>
+</header>
+<p id="loading">Caricamento…</p>
+<main>
+  <div id="board-wrap"><div id="board"></div></div>
+  <aside>
+    <section id="study-panel">
+      <div class="row">
+        <button id="nav-first" title="Inizio">|&lt;</button>
+        <button id="nav-prev" title="Indietro">&lt;</button>
+        <button id="nav-next" title="Avanti">&gt;</button>
+        <button id="nav-last" title="Fine">&gt;|</button>
+      </div>
+      <div id="moves"></div>
+      <div id="study-comment" class="comment-box"></div>
+    </section>
+    <section id="train-panel" hidden>
+      <div id="train-info"></div>
+      <div id="train-status"></div>
+      <button id="btn-comments" disabled>Nessun commento</button>
+      <div id="train-comments" class="comment-box" hidden></div>
+      <div class="row">
+        <button id="btn-restart">Ricomincia linea</button>
+        <button id="btn-next">Prossima linea</button>
+      </div>
+      <div id="train-moves"></div>
+    </section>
+  </aside>
+</main>
+
+<script type="module">
+import { Chess } from './lib/chess.js';
+import { Chessground } from './lib/chessground.js';
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+const $ = s => document.querySelector(s);
+const START_FEN = new Chess().fen();
+const NAG = { 1: '!', 2: '?', 3: '!!', 4: '??', 5: '!?', 6: '?!', 10: '=', 13: '∞', 14: '⩲', 15: '⩱', 16: '±', 17: '∓', 18: '+−', 19: '−+', 44: '=/∞' };
+const SUFFIX_NAG = { '!': 1, '?': 2, '!!': 3, '??': 4, '!?': 5, '?!': 6 };
+const BRUSH = { G: 'green', R: 'red', Y: 'yellow', B: 'blue' };
+const COLOR_NAME = { w: 'white', b: 'black' };
+const COLOR_IT = { w: 'Bianco', b: 'Nero' };
+
+// ---------- PGN parsing ----------
+
+const TOKEN_RE = /\[\s*(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]|\{([^}]*)\}|;[^\n]*|(\()|(\))|\$(\d+)|(1-0|0-1|1\/2-1\/2|\*)(?=\s|$)|\d+\.+|([^\s(){};\[\]$]+)/g;
+
+function parsePgn(text) {
+  const games = [];
+  let g = null;
+  const newGame = () => {
+    g = { headers: {}, root: makeNode(null, START_FEN), started: false, cur: null, stack: [], pending: null };
+    g.cur = g.root;
+    games.push(g);
+  };
+  for (const m of text.matchAll(TOKEN_RE)) {
+    const [, hKey, hVal, comment, open, close, nag, result, san] = m;
+    if (hKey !== undefined) {
+      if (!g || g.started) newGame();
+      g.headers[hKey] = hVal.replace(/\\(.)/g, '$1');
+      if (hKey === 'FEN') g.root.fen = g.headers.FEN;
+      continue;
+    }
+    if (m[0].startsWith(';') || (m[0].match(/^\d+\.+$/))) continue;
+    if (!g) newGame();
+    g.started = true;
+    if (comment !== undefined) addComment(g, comment);
+    else if (open) { g.stack.push(g.cur); g.cur = g.cur.parent || g.cur; g.pending = { comments: [], shapes: [] }; }
+    else if (close) { g.cur = g.stack.pop() || g.root; g.pending = null; }
+    else if (nag) g.cur.nags.push(+nag);
+    else if (result) { /* end of game; the next header starts a new one */ }
+    else if (san) addMove(g, san);
+  }
+  return games.map((game, i) => ({
+    headers: game.headers,
+    root: game.root,
+    name: game.headers.ChapterName || game.headers.Event || `Partita ${i + 1}`,
+    orientation: (game.headers.Orientation || '').toLowerCase() === 'black' ? 'black' : 'white',
+  }));
+}
+
+function makeNode(parent, fen) {
+  return { parent, fen, children: [], comments: [], shapes: [], nags: [] };
+}
+
+function addMove(g, raw) {
+  const [, san, suffix] = raw.match(/^(.*?)([!?]{1,2})?$/);
+  const chess = new Chess(g.cur.fen);
+  let mv;
+  try { mv = chess.move(san); } catch {
+    const where = g.headers.ChapterName || g.headers.Event || '';
+    throw new Error(`mossa illegale "${raw}"${where ? ` in "${where}"` : ''}`);
+  }
+  let node = g.cur.children.find(c => c.san === mv.san);
+  if (!node) {
+    node = makeNode(g.cur, chess.fen());
+    Object.assign(node, { san: mv.san, from: mv.from, to: mv.to, color: mv.color, check: chess.inCheck() });
+    g.cur.children.push(node);
+  }
+  if (suffix && SUFFIX_NAG[suffix]) node.nags.push(SUFFIX_NAG[suffix]);
+  if (g.pending) {
+    node.comments.push(...g.pending.comments);
+    node.shapes.push(...g.pending.shapes);
+    g.pending = null;
+  }
+  g.cur = node;
+}
+
+function addComment(g, text) {
+  const shapes = [];
+  text = text.replace(/\[%(cal|csl)\s+([^\]]*)\]/g, (_, kind, body) => {
+    for (const part of body.split(',')) {
+      const s = part.trim();
+      const brush = BRUSH[s[0]] || 'green';
+      if (kind === 'cal' && s.length >= 5) shapes.push({ orig: s.slice(1, 3), dest: s.slice(3, 5), brush });
+      if (kind === 'csl' && s.length >= 3) shapes.push({ orig: s.slice(1, 3), brush });
+    }
+    return '';
+  });
+  text = text.replace(/\[%[^\]]*\]/g, '').trim();
+  const target = g.pending || g.cur;
+  if (text) target.comments.push(text);
+  target.shapes.push(...shapes);
+}
+
+// ---------- helpers ----------
+
+function moveLabel(node, forceNumber) {
+  const n = +node.parent.fen.split(' ')[5];
+  const num = node.color === 'w' ? `${n}. ` : forceNumber ? `${n}... ` : '';
+  const nags = node.nags.map(x => (x < 10 ? '' : ' ') + (NAG[x] || '')).join('');
+  return num + node.san + nags;
+}
+
+function destsFor(fen) {
+  const dests = new Map();
+  for (const mv of new Chess(fen).moves({ verbose: true })) {
+    if (!dests.has(mv.from)) dests.set(mv.from, []);
+    dests.get(mv.from).push(mv.to);
+  }
+  return dests;
+}
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function hasNote(node) { return node.comments.length > 0 || node.shapes.length > 0; }
+
+function commentEntry(node, forceNumber) {
+  const p = document.createElement('p');
+  const title = document.createElement('strong');
+  title.textContent = moveLabel(node, forceNumber);
+  p.append(title, node.comments.length ? node.comments.join('\n\n') : '(frecce sulla scacchiera)');
+  return p;
+}
+
+// ---------- board ----------
+
+const cg = Chessground($('#board'), {
+  orientation: 'black',
+  coordinates: false,
+  animation: { enabled: true, duration: 200 },
+  movable: { free: false, color: undefined, dests: new Map(), showDests: true, events: { after: onUserMove } },
+  premovable: { enabled: false },
+  highlight: { lastMove: true, check: true },
+});
+
+function setBoard(node, orientation, userColor) {
+  const turn = COLOR_NAME[node.fen.split(' ')[1]];
+  const canMove = userColor && userColor === turn;
+  cg.set({
+    orientation,
+    fen: node.fen,
+    turnColor: turn,
+    lastMove: node.from ? [node.from, node.to] : undefined,
+    check: !!node.check,
+    movable: canMove ? { color: userColor, dests: destsFor(node.fen) } : { color: undefined, dests: new Map() },
+  });
+}
+
+// ---------- state ----------
+
+let games = [];
+let mode = 'study';
+let gi = 0;
+let studyNode = null;
+const nodeEls = new Map();
+let T = null;
+let tokenSeq = 0;
+
+// ---------- study mode ----------
+
+function renderStudy() {
+  const g = games[gi];
+  const box = $('#moves');
+  box.replaceChildren();
+  nodeEls.clear();
+  if (g.root.children.length) renderSeq(g.root.children[0], box);
+  studyGo(g.root);
+}
+
+function renderSeq(start, container) {
+  let node = start;
+  let needNumber = true;
+  while (node) {
+    const el = document.createElement('span');
+    el.className = 'move' + (hasNote(node) ? ' has-comment' : '');
+    el.textContent = moveLabel(node, needNumber);
+    const target = node;
+    el.onclick = () => studyGo(target);
+    nodeEls.set(node, el);
+    container.append(el, ' ');
+    needNumber = false;
+    const p = node.parent;
+    if (p.children[0] === node && p.children.length > 1) {
+      for (const alt of p.children.slice(1)) {
+        const v = document.createElement('div');
+        v.className = 'variation';
+        renderSeq(alt, v);
+        container.append(v);
+      }
+      needNumber = true;
+    }
+    node = node.children[0];
+  }
+}
+
+function studyGo(node) {
+  studyNode = node;
+  const g = games[gi];
+  setBoard(node, g.orientation, null);
+  cg.setAutoShapes(node.shapes);
+  for (const el of nodeEls.values()) el.classList.remove('current');
+  const el = nodeEls.get(node);
+  if (el) { el.classList.add('current'); el.scrollIntoView({ block: 'nearest' }); }
+  const box = $('#study-comment');
+  box.replaceChildren();
+  if (node.comments.length) {
+    if (node.parent) {
+      const title = document.createElement('strong');
+      title.textContent = moveLabel(node, true);
+      box.append(title);
+    }
+    box.append(node.comments.join('\n\n'));
+  } else {
+    const empty = document.createElement('span');
+    empty.className = 'empty';
+    empty.textContent = node.parent ? 'Nessun commento su questa mossa.' : g.name;
+    box.append(empty);
+  }
+}
+
+function studyLast() {
+  let n = studyNode;
+  while (n.children[0]) n = n.children[0];
+  studyGo(n);
+}
+
+$('#nav-first').onclick = () => studyNode && studyGo(games[gi].root);
+$('#nav-prev').onclick = () => studyNode?.parent && studyGo(studyNode.parent);
+$('#nav-next').onclick = () => studyNode?.children[0] && studyGo(studyNode.children[0]);
+$('#nav-last').onclick = () => studyNode && studyLast();
+
+document.addEventListener('keydown', e => {
+  if (mode !== 'study' || !studyNode || e.target.tagName === 'SELECT') return;
+  if (e.key === 'ArrowLeft') { if (studyNode.parent) studyGo(studyNode.parent); }
+  else if (e.key === 'ArrowRight') { if (studyNode.children[0]) studyGo(studyNode.children[0]); }
+  else if (e.key === 'Home') studyGo(games[gi].root);
+  else if (e.key === 'End') studyLast();
+  else return;
+  e.preventDefault();
+});
+
+// ---------- training ----------
+
+// A line follows only the main move for the user's side and every branch for the opponent.
+// Branches where the opponent deviates and the user has nothing left to play are dropped.
+function linesOf(game) {
+  const user = game.orientation[0];
+  const lines = [];
+  const walk = (node, path, deviation) => {
+    if (!node.children.length) {
+      if (path.some((n, i) => i > deviation && n.color === user)) lines.push({ game, path, user });
+      return;
+    }
+    const turn = node.fen.split(' ')[1];
+    if (turn === user) walk(node.children[0], [...path, node.children[0]], deviation);
+    else node.children.forEach((c, i) => walk(c, [...path, c], i > 0 ? path.length : deviation));
+  };
+  walk(game.root, [], -1);
+  return lines;
+}
+
+function startTraining() {
+  let pool;
+  if (mode === 'mixed') {
+    const seen = new Set();
+    pool = games.flatMap(linesOf).filter(l => {
+      const key = l.path.map(n => n.san).join(' ');
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  } else {
+    pool = linesOf(games[gi]);
+  }
+  if (!pool.length) {
+    T = null;
+    $('#train-info').textContent = '';
+    setStatus('Nessuna linea da allenare qui.', '');
+    return;
+  }
+  T = { lines: shuffle(pool), i: 0, round: 1 };
+  startLine();
+}
+
+function startLine() {
+  const L = T.lines[T.i];
+  Object.assign(T, { idx: 0, errors: 0, lastUser: -1, hint: null, done: false, showComments: false, token: ++tokenSeq });
+  const where = mode === 'mixed' ? 'Training misto' : L.game.name;
+  $('#train-info').textContent = `${where} · Linea ${T.i + 1}/${T.lines.length}` + (T.round > 1 ? ` · giro ${T.round}` : '');
+  setStatus(`Giochi col ${COLOR_IT[L.user]}. Trova le mosse del repertorio.`, '');
+  showTrainPos();
+  advance();
+}
+
+const curLine = () => T.lines[T.i];
+const curNode = () => (T.idx ? curLine().path[T.idx - 1] : curLine().game.root);
+
+function showTrainPos() {
+  const L = curLine();
+  const userTurn = !T.done && T.idx < L.path.length && L.path[T.idx].color === L.user;
+  setBoard(curNode(), L.game.orientation, userTurn ? COLOR_NAME[L.user] : null);
+  T.showComments = false;
+  renderComments();
+  $('#train-moves').textContent = L.path.slice(0, T.idx).map((n, i) => moveLabel(n, i === 0)).join(' ');
+}
+
+function advance() {
+  const L = curLine();
+  if (T.idx >= L.path.length) return finishLine();
+  if (L.path[T.idx].color === L.user) return;
+  const token = T.token;
+  setTimeout(() => {
+    if (!T || T.token !== token) return;
+    T.idx++;
+    showTrainPos();
+    advance();
+  }, T.idx < 2 ? 300 : 500);
+}
+
+function onUserMove(orig, dest) {
+  if (!T || mode === 'study' || T.done) return;
+  const L = curLine();
+  const expected = L.path[T.idx];
+  const node = curNode();
+  const piece = new Chess(node.fen).get(orig);
+  if (piece && piece.type === 'k' && orig[0] === 'e' && 'ah'.includes(dest[0]) && dest[1] === orig[1]) {
+    dest = (dest[0] === 'h' ? 'g' : 'c') + dest[1];
+  }
+  if (orig === expected.from && dest === expected.to) {
+    T.idx++;
+    T.lastUser = T.idx - 1;
+    T.hint = null;
+    setStatus(`Corretto: ${moveLabel(expected, true)}`, 'ok');
+    showTrainPos();
+    advance();
+  } else {
+    T.errors++;
+    const alt = node.children.find(c => c !== expected && c.from === orig && c.to === dest);
+    T.hint = { orig: expected.from, dest: expected.to, brush: 'green' };
+    setStatus(alt
+      ? `${alt.san} è un'alternativa presente nello studio, ma la linea principale è ${expected.san}. Giocala per continuare.`
+      : `Non è la mossa del repertorio. La mossa corretta è ${expected.san}: giocala per continuare.`, 'err');
+    showTrainPos();
+  }
+}
+
+function finishLine() {
+  T.done = true;
+  showTrainPos();
+  const L = curLine();
+  const chapter = mode === 'mixed' ? ` (${L.game.name})` : '';
+  const errors = T.errors === 0 ? 'nessun errore' : T.errors === 1 ? '1 errore' : `${T.errors} errori`;
+  setStatus(`Linea completata${chapter}: ${errors}.`, T.errors ? 'err' : 'ok');
+}
+
+function commentNodes() {
+  return curLine().path.slice(Math.max(0, T.lastUser), T.idx).filter(hasNote);
+}
+
+function renderComments() {
+  const nodes = commentNodes();
+  const btn = $('#btn-comments');
+  btn.disabled = nodes.length === 0;
+  btn.classList.toggle('has', nodes.length > 0);
+  btn.textContent = nodes.length === 0 ? 'Nessun commento'
+    : T.showComments ? 'Nascondi commenti'
+    : nodes.length === 1 ? 'Mostra commento' : `Mostra commenti (${nodes.length})`;
+  const box = $('#train-comments');
+  box.hidden = !T.showComments;
+  box.replaceChildren(...(T.showComments ? nodes.map(n => commentEntry(n, true)) : []));
+  const shapes = T.hint ? [T.hint] : [];
+  if (T.showComments) nodes.forEach(n => shapes.push(...n.shapes));
+  cg.setAutoShapes(shapes);
+}
+
+function setStatus(text, kind) {
+  const el = $('#train-status');
+  el.textContent = text;
+  el.className = kind;
+}
+
+$('#btn-comments').onclick = () => {
+  if (!T) return;
+  T.showComments = !T.showComments;
+  renderComments();
+};
+$('#btn-restart').onclick = () => T && startLine();
+$('#btn-next').onclick = () => {
+  if (!T) return;
+  T.i++;
+  if (T.i >= T.lines.length) { T.i = 0; T.round++; shuffle(T.lines); }
+  startLine();
+};
+
+// ---------- modes & loading ----------
+
+function setMode(m) {
+  mode = m;
+  for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('active', b.dataset.mode === m);
+  $('#study-panel').hidden = m !== 'study';
+  $('#train-panel').hidden = m === 'study';
+  $('#chapter').hidden = m === 'mixed';
+  T = null;
+  cg.setAutoShapes([]);
+  if (!games.length) return;
+  if (m === 'study') renderStudy();
+  else startTraining();
+}
+
+for (const b of document.querySelectorAll('#modes button')) b.onclick = () => setMode(b.dataset.mode);
+
+$('#chapter').onchange = e => {
+  gi = +e.target.value;
+  e.target.blur();
+  setMode(mode);
+};
+
+try {
+  games = parsePgn(await (await fetch('study.pgn')).text());
+  $('#chapter').replaceChildren(...games.map((g, i) => new Option(g.name, i)));
+  $('#loading').hidden = true;
+  setMode(mode);
+} catch (err) {
+  $('#loading').textContent = `Impossibile caricare lo studio: ${err.message}`;
+}
+</script>
+</body>
+</html>
