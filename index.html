@@ -283,6 +283,12 @@ const cg = Chessground($('#board'), {
   highlight: { lastMove: true, check: true },
 });
 
+// Chessground caches the board's screen position and refreshes it only on scroll/resize, so a layout
+// shift above the board (loading text, chapter menu) would send taps to the wrong square.
+for (const type of ['touchstart', 'mousedown']) {
+  $('#board').addEventListener(type, () => document.dispatchEvent(new Event('scroll')), { capture: true, passive: true });
+}
+
 function setBoard(node, orientation, userColor) {
   const turn = COLOR_NAME[node.fen.split(' ')[1]];
   const canMove = userColor && userColor === turn;
