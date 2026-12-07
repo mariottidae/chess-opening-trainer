@@ -1,4 +1,4 @@
-const CACHE = 'dragon-trainer-v1';
+const CACHE = 'dragon-trainer-v2';
 const FILES = [
   './',
   './index.html',
@@ -11,6 +11,8 @@ const FILES = [
   './lib/chessground.base.css',
   './lib/chessground.brown.css',
   './lib/chessground.cburnett.css',
+  './lib/stockfish-19-lite-single.js',
+  './lib/stockfish-19-lite-single.wasm',
 ];
 
 self.addEventListener('install', event => {

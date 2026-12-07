@@ -38,7 +38,7 @@
   main { display: flex; flex-wrap: wrap; gap: 20px; padding: 16px; justify-content: center; align-items: flex-start; }
   #board-wrap { width: min(calc(100vw - 32px), 600px, calc(100vh - 110px)); min-width: 280px; aspect-ratio: 1; }
   #board { width: 100%; height: 100%; }
-  aside { flex: 1 1 300px; max-width: 480px; display: flex; flex-direction: column; gap: 10px; }
+  aside { flex: 1 1 300px; min-width: 0; max-width: 480px; display: flex; flex-direction: column; gap: 10px; }
   section { display: flex; flex-direction: column; gap: 10px; }
   [hidden] { display: none !important; }
   .row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -66,6 +66,16 @@
   #btn-comments.has { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   #train-moves { color: var(--muted); font-size: 0.9em; }
   #loading { text-align: center; color: var(--muted); margin: 0; padding: 10px 16px 0; }
+  #engine .row { align-items: center; }
+  #engine-toggle { flex: none; }
+  #engine-toggle.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #engine label { color: var(--muted); font-size: 0.9em; display: flex; align-items: center; gap: 4px; }
+  #engine-depth { flex: none; padding: 4px 6px; }
+  #engine-info { color: var(--muted); font-size: 0.85em; margin-left: auto; }
+  #engine-lines { margin: 0; padding: 0; list-style: none; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; font-size: 0.9em; }
+  #engine-lines li { padding: 5px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #engine-lines li + li { border-top: 1px solid var(--border); }
+  #engine-lines .eval { display: inline-block; min-width: 3.8em; font-weight: 600; }
 
   @media (max-width: 700px) {
     header { padding: 8px; gap: 6px; }
@@ -93,6 +103,19 @@
 <main>
   <div id="board-wrap"><div id="board"></div></div>
   <aside>
+    <section id="engine">
+      <div class="row">
+        <button id="engine-toggle">Stockfish</button>
+        <label>Profondità
+          <select id="engine-depth">
+            <option>10</option><option>12</option><option>15</option><option>18</option>
+            <option>20</option><option>22</option><option>25</option>
+          </select>
+        </label>
+        <span id="engine-info"></span>
+      </div>
+      <ol id="engine-lines" hidden></ol>
+    </section>
     <section id="study-panel">
       <div class="row">
         <button id="nav-first" title="Inizio">|&lt;</button>
@@ -271,7 +294,152 @@ function setBoard(node, orientation, userColor) {
     check: !!node.check,
     movable: canMove ? { color: userColor, dests: destsFor(node.fen) } : { color: undefined, dests: new Map() },
   });
+  analyze(node.fen);
 }
+
+let baseShapes = [];
+
+function setShapes(shapes) {
+  baseShapes = shapes;
+  drawShapes();
+}
+
+function drawShapes() {
+  const shapes = [...baseShapes];
+  const best = engine.on && engine.current === engine.target && engine.lines[0]?.pv[0];
+  if (best) shapes.push({ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' });
+  cg.setAutoShapes(shapes);
+}
+
+// ---------- engine ----------
+
+const DEPTH_KEY = 'opening-trainer-depth';
+const engine = { worker: null, failed: false, on: false, target: null, current: null, searching: false, lines: [], depth: 0, maxDepth: 18, raf: 0 };
+try { engine.maxDepth = +localStorage.getItem(DEPTH_KEY) || 18; } catch {}
+$('#engine-depth').value = String(engine.maxDepth);
+
+function ensureEngine() {
+  if (engine.worker) return;
+  engine.worker = new Worker('lib/stockfish-19-lite-single.js');
+  engine.worker.onmessage = e => onEngineLine(String(e.data));
+  engine.worker.onerror = () => { engine.failed = true; scheduleEngineRender(); };
+  engine.worker.postMessage('uci');
+  engine.worker.postMessage('setoption name MultiPV value 3');
+}
+
+// Only one search runs at a time: a new position stops the current search,
+// and the next one starts when the engine confirms with "bestmove".
+function analyze(fen, force = false) {
+  if (!fen || (fen === engine.target && !force)) return;
+  engine.target = fen;
+  if (force) engine.current = null;
+  engine.lines = [];
+  engine.depth = 0;
+  scheduleEngineRender();
+  if (!engine.on) return;
+  ensureEngine();
+  if (engine.searching) engine.worker.postMessage('stop');
+  else startSearch();
+}
+
+function startSearch() {
+  engine.current = engine.target;
+  engine.searching = true;
+  engine.worker.postMessage(`position fen ${engine.current}`);
+  engine.worker.postMessage(`go depth ${engine.maxDepth}`);
+}
+
+function onEngineLine(line) {
+  if (line.startsWith('bestmove')) {
+    engine.searching = false;
+    if (engine.on && engine.current !== engine.target) startSearch();
+    scheduleEngineRender();
+    return;
+  }
+  if (!line.startsWith('info ') || engine.current !== engine.target || !line.includes(' pv ') || /bound/.test(line)) return;
+  const t = line.split(' ');
+  const after = key => t[t.indexOf(key) + 1];
+  const k = t.includes('multipv') ? +after('multipv') : 1;
+  const s = t.indexOf('score');
+  engine.lines[k - 1] = { score: { type: t[s + 1], value: +t[s + 2] }, pv: t.slice(t.indexOf('pv') + 1) };
+  engine.depth = +after('depth');
+  scheduleEngineRender();
+}
+
+function scheduleEngineRender() {
+  if (!engine.raf) engine.raf = requestAnimationFrame(renderEngine);
+}
+
+function formatScore(score, fen) {
+  const sign = fen.split(' ')[1] === 'w' ? 1 : -1;
+  if (score.type === 'mate') {
+    const m = score.value * sign;
+    return m > 0 ? `#${m}` : `#-${-m}`;
+  }
+  const v = (score.value * sign) / 100;
+  return (v > 0 ? '+' : '') + v.toFixed(2);
+}
+
+function pvToSan(fen, pv) {
+  const chess = new Chess(fen);
+  const out = [];
+  for (const uci of pv.slice(0, 8)) {
+    const [, , , , , n] = chess.fen().split(' ');
+    const white = chess.turn() === 'w';
+    let mv;
+    try { mv = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch { break; }
+    out.push(white ? `${n}. ${mv.san}` : out.length === 0 ? `${n}... ${mv.san}` : mv.san);
+  }
+  return out.join(' ');
+}
+
+function renderEngine() {
+  engine.raf = 0;
+  $('#engine-toggle').classList.toggle('active', engine.on);
+  const list = $('#engine-lines');
+  const info = $('#engine-info');
+  list.hidden = !engine.on;
+  if (!engine.on) {
+    info.textContent = '';
+  } else if (engine.failed) {
+    info.textContent = 'Stockfish non disponibile';
+    list.replaceChildren();
+  } else {
+    const fresh = engine.current === engine.target;
+    const lines = fresh ? engine.lines.filter(Boolean) : [];
+    info.textContent = lines.length ? `prof. ${engine.depth}/${engine.maxDepth}` : 'calcolo…';
+    const items = lines.map(l => {
+      const li = document.createElement('li');
+      const ev = document.createElement('span');
+      ev.className = 'eval';
+      ev.textContent = formatScore(l.score, engine.target);
+      li.append(ev, pvToSan(engine.target, l.pv));
+      return li;
+    });
+    if (!items.length && fresh && !engine.searching) {
+      const li = document.createElement('li');
+      li.textContent = 'Nessuna mossa possibile.';
+      items.push(li);
+      info.textContent = '';
+    }
+    list.replaceChildren(...items);
+  }
+  drawShapes();
+}
+
+$('#engine-toggle').onclick = () => {
+  engine.on = !engine.on;
+  if (engine.on) analyze(engine.target, true);
+  else if (engine.searching) engine.worker.postMessage('stop');
+  scheduleEngineRender();
+};
+
+$('#engine-depth').onchange = e => {
+  engine.maxDepth = +e.target.value;
+  try { localStorage.setItem(DEPTH_KEY, e.target.value); } catch {}
+  e.target.blur();
+  if (engine.on) analyze(engine.target, true);
+};
 
 // ---------- state ----------
 
@@ -324,7 +492,7 @@ function studyGo(node) {
   studyNode = node;
   const g = games[gi];
   setBoard(node, g.orientation, null);
-  cg.setAutoShapes(node.shapes);
+  setShapes(node.shapes);
   for (const el of nodeEls.values()) el.classList.remove('current');
   const el = nodeEls.get(node);
   if (el) { el.classList.add('current'); el.scrollIntoView({ block: 'nearest' }); }
@@ -503,7 +671,7 @@ function renderComments() {
   box.replaceChildren(...(T.showComments ? nodes.map(n => commentEntry(n, true)) : []));
   const shapes = T.hint ? [T.hint] : [];
   if (T.showComments) nodes.forEach(n => shapes.push(...n.shapes));
-  cg.setAutoShapes(shapes);
+  setShapes(shapes);
 }
 
 function setStatus(text, kind) {
@@ -533,7 +701,7 @@ function setMode(m) {
   $('#train-panel').hidden = m === 'study';
   $('#chapter').hidden = m === 'mixed';
   T = null;
-  cg.setAutoShapes([]);
+  setShapes([]);
   if (!games.length) return;
   if (m === 'study') renderStudy();
   else startTraining();
