@@ -387,39 +387,45 @@ function linesOf(game) {
 }
 
 function startTraining() {
-  let pool;
   if (mode === 'mixed') {
-    const seen = new Set();
-    pool = games.flatMap(linesOf).filter(l => {
-      const key = l.path.map(n => n.san).join(' ');
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    const queues = games.map(game => ({ game, all: linesOf(game), left: [] })).filter(q => q.all.length);
+    T = queues.length ? { queues, last: null, count: 0 } : null;
   } else {
-    pool = linesOf(games[gi]);
+    const lines = linesOf(games[gi]);
+    T = lines.length ? { lines: shuffle(lines), i: 0, round: 1 } : null;
   }
-  if (!pool.length) {
-    T = null;
+  if (!T) {
     $('#train-info').textContent = '';
     setStatus('Nessuna linea da allenare qui.', '');
     return;
   }
-  T = { lines: shuffle(pool), i: 0, round: 1 };
-  startLine();
+  startLine(nextLine());
 }
 
-function startLine() {
-  const L = T.lines[T.i];
-  Object.assign(T, { idx: 0, errors: 0, lastUser: -1, hint: null, done: false, showComments: false, token: ++tokenSeq });
-  const where = mode === 'mixed' ? 'Training misto' : L.game.name;
-  $('#train-info').textContent = `${where} · Linea ${T.i + 1}/${T.lines.length}` + (T.round > 1 ? ` · giro ${T.round}` : '');
-  setStatus(`Giochi col ${COLOR_IT[L.user]}. Trova le mosse del repertorio.`, '');
+// Mixed mode picks a chapter uniformly (never the same one twice in a row), then that chapter's
+// next unplayed line, so chapters with many variations don't crowd out the others.
+function nextLine() {
+  if (!T.queues) return T.lines[T.i];
+  const others = T.queues.filter(q => q !== T.last);
+  const pool = others.length ? others : T.queues;
+  const q = pool[Math.floor(Math.random() * pool.length)];
+  if (!q.left.length) q.left = shuffle([...q.all]);
+  T.last = q;
+  T.count++;
+  return q.left.pop();
+}
+
+function startLine(line) {
+  Object.assign(T, { line, idx: 0, errors: 0, lastUser: -1, hint: null, done: false, showComments: false, token: ++tokenSeq });
+  $('#train-info').textContent = T.queues
+    ? `Training misto · Linea ${T.count}`
+    : `${line.game.name} · Linea ${T.i + 1}/${T.lines.length}` + (T.round > 1 ? ` · giro ${T.round}` : '');
+  setStatus(`Giochi col ${COLOR_IT[line.user]}. Trova le mosse del repertorio.`, '');
   showTrainPos();
   advance();
 }
 
-const curLine = () => T.lines[T.i];
+const curLine = () => T.line;
 const curNode = () => (T.idx ? curLine().path[T.idx - 1] : curLine().game.root);
 
 function showTrainPos() {
@@ -511,12 +517,11 @@ $('#btn-comments').onclick = () => {
   T.showComments = !T.showComments;
   renderComments();
 };
-$('#btn-restart').onclick = () => T && startLine();
+$('#btn-restart').onclick = () => T && startLine(T.line);
 $('#btn-next').onclick = () => {
   if (!T) return;
-  T.i++;
-  if (T.i >= T.lines.length) { T.i = 0; T.round++; shuffle(T.lines); }
-  startLine();
+  if (T.lines && ++T.i >= T.lines.length) { T.i = 0; T.round++; shuffle(T.lines); }
+  startLine(nextLine());
 };
 
 // ---------- modes & loading ----------
