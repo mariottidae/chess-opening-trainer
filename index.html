@@ -153,8 +153,9 @@
       <button id="btn-comments" disabled>Nessun commento</button>
       <div id="train-comments" class="comment-box" hidden></div>
       <div class="row">
-        <button id="btn-restart">Ricomincia linea</button>
-        <button id="btn-next">Prossima linea</button>
+        <button id="btn-back" title="Torna alla tua mossa precedente">‹ Indietro</button>
+        <button id="btn-restart" title="Ricomincia la linea">Ricomincia</button>
+        <button id="btn-next" title="Prossima linea">Prossima ›</button>
       </div>
       <div id="train-moves"></div>
     </section>
@@ -564,7 +565,11 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
-  if (mode !== 'study' || !studyNode) return;
+  if (mode !== 'study') {
+    if (e.key === 'ArrowLeft') { trainBack(); e.preventDefault(); }
+    return;
+  }
+  if (!studyNode) return;
   if (e.key === 'ArrowLeft') { if (studyNode.parent) studyGo(studyNode.parent); }
   else if (e.key === 'ArrowRight') { if (studyNode.children[0]) studyGo(studyNode.children[0]); }
   else if (e.key === 'Home') studyGo(games[gi].root);
@@ -642,6 +647,25 @@ function showTrainPos() {
   T.showComments = false;
   renderComments();
   $('#train-moves').textContent = L.path.slice(0, T.idx).map((n, i) => moveLabel(n, i === 0)).join(' ');
+  $('#btn-back').disabled = lastUserMoveBefore(T.idx) < 0;
+}
+
+function lastUserMoveBefore(idx) {
+  const L = curLine();
+  let i = idx - 1;
+  while (i >= 0 && L.path[i].color !== L.user) i--;
+  return i;
+}
+
+// Takes back the user's last move (and any White reply after it), so it is the user's turn again there.
+function trainBack() {
+  if (!T || A) return;
+  const i = lastUserMoveBefore(T.idx);
+  if (i < 0) return;
+  T.token = ++tokenSeq;
+  Object.assign(T, { idx: i, done: false, hint: null, lastUser: lastUserMoveBefore(i) });
+  setStatus(`Sei tornato indietro: tocca a te (${COLOR_IT[curLine().user]}).`, '');
+  showTrainPos();
 }
 
 function advance() {
@@ -731,6 +755,7 @@ $('#btn-comments').onclick = () => {
   T.showComments = !T.showComments;
   renderComments();
 };
+$('#btn-back').onclick = trainBack;
 $('#btn-restart').onclick = () => T && startLine(T.line);
 $('#btn-next').onclick = () => {
   if (!T) return;
