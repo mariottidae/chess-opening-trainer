@@ -67,6 +67,16 @@
   #train-status.ok { background: var(--accent-soft); border-color: var(--accent); }
   #train-status.err { background: var(--err-soft); border-color: var(--err); color: var(--err); }
   #btn-comments.has { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  #btn-comments, #btn-similar { flex: 1 1 0; }
+  #train-status button.link { padding: 0; border: none; background: none; color: inherit; font-weight: 600; text-decoration: underline; }
+  #sim-here.active, #sim-there.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #sim-close { flex: 2 1 0; }
+  #sim-list { margin: 0; padding: 0; list-style: none; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+  #sim-list li { padding: 8px 10px; cursor: pointer; }
+  #sim-list li + li { border-top: 1px solid var(--border); }
+  #sim-list li.selected { background: var(--accent-soft); }
+  #sim-list li.empty { color: var(--muted); font-style: italic; cursor: default; }
+  #sim-list .where { color: var(--muted); font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #train-moves { color: var(--muted); font-size: 0.9em; }
   #loading { text-align: center; color: var(--muted); margin: 0; padding: 10px 16px 0; }
   #engine .row { align-items: center; }
@@ -150,7 +160,10 @@
     <section id="train-panel" hidden>
       <div id="train-info"></div>
       <div id="train-status"></div>
-      <button id="btn-comments" disabled>Nessun commento</button>
+      <div class="row">
+        <button id="btn-comments" disabled>Nessun commento</button>
+        <button id="btn-similar">Posizioni simili</button>
+      </div>
       <div id="train-comments" class="comment-box" hidden></div>
       <div class="row">
         <button id="btn-back" title="Torna alla tua mossa precedente">‹ Indietro</button>
@@ -158,6 +171,14 @@
         <button id="btn-next" title="Prossima linea">Prossima ›</button>
       </div>
       <div id="train-moves"></div>
+    </section>
+    <section id="similar-panel" hidden>
+      <div class="row">
+        <button id="sim-here">Qui</button>
+        <button id="sim-there">Là</button>
+        <button id="sim-close">Torna al training</button>
+      </div>
+      <ol id="sim-list"></ol>
     </section>
   </aside>
 </main>
@@ -557,7 +578,7 @@ $('#nav-next').onclick = () => studyNode?.children[0] && studyGo(studyNode.child
 $('#nav-last').onclick = () => studyNode && studyLast();
 
 document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'SELECT') return;
+  if (e.target.tagName === 'SELECT' || S) return;
   if (A) {
     if (e.key === 'ArrowLeft') $('#an-prev').click();
     else if (e.key === 'ArrowRight') $('#an-next').click();
@@ -708,9 +729,12 @@ function onUserMove(orig, dest) {
     T.errors++;
     const alt = node.children.find(c => c !== expected && c.from === orig && c.to === dest);
     T.hint = { orig: expected.from, dest: expected.to, brush: 'green' };
-    setStatus(alt
+    let text = alt
       ? `${alt.san} è un'alternativa presente nello studio, ma la linea principale è ${expected.san}. Giocala per continuare.`
-      : `Non è la mossa del repertorio. La mossa corretta è ${expected.san}: giocala per continuare.`, 'err');
+      : `Non è la mossa del repertorio. La mossa corretta è ${expected.san}: giocala per continuare.`;
+    const match = similarPositions(node.fen, e => e.move.from === orig && e.move.to === dest)[0];
+    if (match) text += ` ${match.move.san} è la mossa giusta in una posizione simile:`;
+    setStatus(text, 'err', match && { label: 'Confronta', onClick: () => openSimilar([match], 0) });
     showTrainPos();
   }
 }
@@ -744,10 +768,17 @@ function renderComments() {
   setShapes(shapes);
 }
 
-function setStatus(text, kind) {
+function setStatus(text, kind, action) {
   const el = $('#train-status');
-  el.textContent = text;
+  el.replaceChildren(text);
   el.className = kind;
+  if (action) {
+    const btn = document.createElement('button');
+    btn.className = 'link';
+    btn.textContent = action.label;
+    btn.onclick = action.onClick;
+    el.append(' ', btn);
+  }
 }
 
 $('#btn-comments').onclick = () => {
@@ -756,6 +787,7 @@ $('#btn-comments').onclick = () => {
   renderComments();
 };
 $('#btn-back').onclick = trainBack;
+$('#btn-similar').onclick = () => T && openSimilar(similarPositions(curNode().fen), -1);
 $('#btn-restart').onclick = () => T && startLine(T.line);
 $('#btn-next').onclick = () => {
   if (!T) return;
@@ -860,10 +892,122 @@ $('#analysis-toggle').onclick = () => (A ? closeAnalysis(true) : openAnalysis())
 $('#an-prev').onclick = () => { if (A && A.idx > 0) { A.idx--; showAnalysisPos(); } };
 $('#an-next').onclick = () => { if (A && A.idx < A.moves.length) { A.idx++; showAnalysisPos(); } };
 
+// ---------- similar positions ----------
+
+const MAX_DIFF = 6;
+const squareName = i => 'abcdefgh'[i % 8] + (8 - Math.floor(i / 8));
+
+function boardOf(fen) {
+  const squares = [];
+  for (const ch of fen.split(' ')[0]) {
+    if (ch === '/') continue;
+    if (ch >= '1' && ch <= '8') for (let k = 0; k < +ch; k++) squares.push('');
+    else squares.push(ch);
+  }
+  return squares;
+}
+
+// Every repertoire position where the user is to move and the tree has his move, deduplicated across chapters.
+function positionIndex() {
+  if (games.index) return games.index;
+  const seen = new Set();
+  const index = [];
+  for (const game of games.filter(trainable)) {
+    const user = game.orientation[0];
+    const walk = node => {
+      if (node.fen.split(' ')[1] === user && node.children.length) {
+        const move = node.children[0];
+        const placement = node.fen.split(' ')[0];
+        if (!seen.has(placement + move.san)) {
+          seen.add(placement + move.san);
+          index.push({ game, node, move, placement, board: boardOf(node.fen) });
+        }
+      }
+      node.children.forEach(walk);
+    };
+    walk(game.root);
+  }
+  return (games.index = index);
+}
+
+// Closest positions by number of differing squares; positions of the current line itself are skipped.
+function similarPositions(fen, accept = () => true) {
+  const here = boardOf(fen);
+  const skip = new Set([fen, ...curLine().path.map(n => n.fen)].map(f => f.split(' ')[0]));
+  const found = [];
+  for (const e of positionIndex()) {
+    if (skip.has(e.placement) || !accept(e)) continue;
+    const diff = [];
+    for (let i = 0; i < 64 && diff.length <= MAX_DIFF; i++) if (here[i] !== e.board[i]) diff.push(i);
+    if (diff.length <= MAX_DIFF) found.push({ ...e, diff });
+  }
+  return found.sort((a, b) => a.diff.length - b.diff.length).slice(0, 3);
+}
+
+// Comparison view: like the analysis, it freezes the training and redraws it on exit.
+let S = null;
+
+function openSimilar(results, sel) {
+  if (!T || A) return;
+  T.token = ++tokenSeq;
+  S = { results, sel, view: sel >= 0 ? 'there' : 'here' };
+  $('#train-panel').hidden = true;
+  $('#similar-panel').hidden = false;
+  $('#analysis-toggle').disabled = true;
+  renderSimilar();
+}
+
+function closeSimilar(restore) {
+  S = null;
+  $('#similar-panel').hidden = true;
+  $('#train-panel').hidden = mode === 'study';
+  $('#analysis-toggle').disabled = false;
+  if (restore && T) {
+    showTrainPos();
+    if (!T.done) advance();
+  }
+}
+
+function renderSimilar() {
+  const entry = S.results[S.sel];
+  const there = !!entry && S.view === 'there';
+  setBoard(there ? entry.node : curNode(), curLine().game.orientation, null);
+  const shapes = entry ? entry.diff.map(i => ({ orig: squareName(i), brush: 'yellow' })) : [];
+  if (there) shapes.push({ orig: entry.move.from, dest: entry.move.to, brush: 'green' });
+  setShapes(shapes);
+  $('#sim-here').classList.toggle('active', !there);
+  $('#sim-there').classList.toggle('active', there);
+  $('#sim-there').disabled = !entry;
+  const items = S.results.map((e, k) => {
+    const li = document.createElement('li');
+    if (k === S.sel) li.className = 'selected';
+    const where = document.createElement('div');
+    where.className = 'where';
+    where.textContent = e.game.name;
+    const what = document.createElement('div');
+    what.textContent = `${e.node.parent ? `dopo ${moveLabel(e.node, true)}` : 'inizio'} → ${moveLabel(e.move, true)}`;
+    li.append(where, what);
+    li.onclick = () => { S.sel = k; S.view = 'there'; renderSimilar(); };
+    return li;
+  });
+  if (!items.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'Nessuna posizione simile nel repertorio.';
+    items.push(li);
+  }
+  $('#sim-list').replaceChildren(...items);
+}
+
+$('#sim-here').onclick = () => { if (S) { S.view = 'here'; renderSimilar(); } };
+$('#sim-there').onclick = () => { if (S && S.sel >= 0) { S.view = 'there'; renderSimilar(); } };
+$('#sim-close').onclick = () => closeSimilar(true);
+
 // ---------- modes & loading ----------
 
 function setMode(m) {
   if (A) closeAnalysis(false);
+  if (S) closeSimilar(false);
   mode = m;
   for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('active', b.dataset.mode === m);
   $('#study-panel').hidden = m !== 'study';
