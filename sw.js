@@ -1,8 +1,9 @@
-const CACHE = 'dragon-trainer-v2';
+const CACHE = 'dragon-trainer-v3';
 const FILES = [
   './',
   './index.html',
   './study.pgn',
+  './kid.pgn',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',

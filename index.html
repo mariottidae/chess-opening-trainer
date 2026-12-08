@@ -35,6 +35,9 @@
   #modes { display: flex; gap: 4px; }
   #modes button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
   select { max-width: 100%; flex: 1 1 260px; }
+  #pickers { display: flex; gap: 6px; flex: 1 1 420px; min-width: 0; }
+  #pickers select { flex: 1 1 0; min-width: 0; }
+  #pickers #repertoire { flex: 0 1 auto; }
   main { display: flex; flex-wrap: wrap; gap: 20px; padding: 16px; justify-content: center; align-items: flex-start; }
   #board-wrap { width: min(calc(100vw - 32px), 600px, calc(100vh - 110px)); min-width: 280px; aspect-ratio: 1; }
   #board { width: 100%; height: 100%; }
@@ -82,6 +85,7 @@
     #modes { flex: 1 1 100%; }
     #modes button { flex: 1; padding: 9px 4px; font-size: 14px; }
     select { flex: 1 1 100%; padding: 8px; }
+    #pickers { flex: 1 1 100%; }
     main { padding: 8px; gap: 10px; }
     #board-wrap { width: calc(100vw - 16px); min-width: 0; }
     aside { flex-basis: 100%; max-width: none; }
@@ -97,7 +101,13 @@
     <button data-mode="chapter">Training capitolo</button>
     <button data-mode="mixed">Training misto</button>
   </nav>
-  <select id="chapter"></select>
+  <div id="pickers">
+    <select id="repertoire">
+      <option value="study.pgn">Dragone accelerato</option>
+      <option value="kid.pgn">Est-Indiana</option>
+    </select>
+    <select id="chapter"></select>
+  </div>
 </header>
 <p id="loading">Caricamento…</p>
 <main>
@@ -263,6 +273,9 @@ function shuffle(arr) {
 }
 
 function hasNote(node) { return node.comments.length > 0 || node.shapes.length > 0; }
+
+// Model games (full games kept for study) are marked [Training "no"] and skipped by both training modes.
+function trainable(game) { return game.headers.Training !== 'no'; }
 
 function commentEntry(node, forceNumber) {
   const p = document.createElement('p');
@@ -562,7 +575,7 @@ function linesOf(game) {
 
 function startTraining() {
   if (mode === 'mixed') {
-    const queues = games.map(game => ({ game, all: linesOf(game), left: [] })).filter(q => q.all.length);
+    const queues = games.filter(trainable).map(game => ({ game, all: linesOf(game), left: [] })).filter(q => q.all.length);
     T = queues.length ? { queues, last: null, count: 0 } : null;
   } else {
     const lines = linesOf(games[gi]);
@@ -709,6 +722,7 @@ function setMode(m) {
   T = null;
   setShapes([]);
   if (!games.length) return;
+  renderChapterOptions();
   if (m === 'study') renderStudy();
   else startTraining();
 }
@@ -721,14 +735,41 @@ $('#chapter').onchange = e => {
   setMode(mode);
 };
 
-try {
-  games = parsePgn(await (await fetch('study.pgn')).text());
-  $('#chapter').replaceChildren(...games.map((g, i) => new Option(g.name, i)));
+function renderChapterOptions() {
+  const shown = games.map((g, i) => i).filter(i => mode === 'study' || trainable(games[i]));
+  if (!shown.includes(gi)) gi = shown[0] ?? 0;
+  $('#chapter').replaceChildren(...shown.map(i => new Option(games[i].name, i)));
+  $('#chapter').value = String(gi);
+}
+
+async function loadRepertoire(file) {
+  try {
+    const res = await fetch(file);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    games = parsePgn(await res.text());
+  } catch (err) {
+    $('#loading').hidden = false;
+    $('#loading').textContent = `Impossibile caricare il repertorio: ${err.message}`;
+    return;
+  }
+  gi = 0;
   $('#loading').hidden = true;
   setMode(mode);
-} catch (err) {
-  $('#loading').textContent = `Impossibile caricare lo studio: ${err.message}`;
 }
+
+const REPERTOIRE_KEY = 'opening-trainer-repertoire';
+try {
+  const saved = localStorage.getItem(REPERTOIRE_KEY);
+  if ([...$('#repertoire').options].some(o => o.value === saved)) $('#repertoire').value = saved;
+} catch {}
+
+$('#repertoire').onchange = e => {
+  try { localStorage.setItem(REPERTOIRE_KEY, e.target.value); } catch {}
+  e.target.blur();
+  loadRepertoire(e.target.value);
+};
+
+await loadRepertoire($('#repertoire').value);
 </script>
 </body>
 </html>
