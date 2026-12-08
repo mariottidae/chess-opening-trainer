@@ -70,13 +70,17 @@
   #train-moves { color: var(--muted); font-size: 0.9em; }
   #loading { text-align: center; color: var(--muted); margin: 0; padding: 10px 16px 0; }
   #engine .row { align-items: center; }
-  #engine-toggle { flex: none; }
-  #engine-toggle.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #analysis-toggle { flex: none; }
+  #analysis-toggle.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #analysis-panel { display: flex; flex-direction: column; gap: 8px; }
+  #an-moves { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.9em; }
+  #an-moves .empty { color: var(--muted); font-style: italic; }
   #engine label { color: var(--muted); font-size: 0.9em; display: flex; align-items: center; gap: 4px; }
   #engine-depth { flex: none; padding: 4px 6px; }
   #engine-info { color: var(--muted); font-size: 0.85em; margin-left: auto; }
   #engine-lines { margin: 0; padding: 0; list-style: none; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; font-size: 0.9em; }
-  #engine-lines li { padding: 5px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #engine-lines li { padding: 5px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  #engine-lines li:hover { background: var(--accent-soft); }
   #engine-lines li + li { border-top: 1px solid var(--border); }
   #engine-lines .eval { display: inline-block; min-width: 3.8em; font-weight: 600; }
 
@@ -115,7 +119,7 @@
   <aside>
     <section id="engine">
       <div class="row">
-        <button id="engine-toggle">Stockfish</button>
+        <button id="analysis-toggle">Analisi</button>
         <label>Profondità
           <select id="engine-depth">
             <option>10</option><option>12</option><option>15</option><option>18</option>
@@ -124,7 +128,14 @@
         </label>
         <span id="engine-info"></span>
       </div>
-      <ol id="engine-lines" hidden></ol>
+      <div id="analysis-panel" hidden>
+        <ol id="engine-lines"></ol>
+        <div class="row">
+          <button id="an-prev" title="Indietro">&lt;</button>
+          <button id="an-next" title="Avanti">&gt;</button>
+        </div>
+        <div id="an-moves"></div>
+      </div>
     </section>
     <section id="study-panel">
       <div class="row">
@@ -414,7 +425,6 @@ function pvToSan(fen, pv) {
 
 function renderEngine() {
   engine.raf = 0;
-  $('#engine-toggle').classList.toggle('active', engine.on);
   const list = $('#engine-lines');
   const info = $('#engine-info');
   list.hidden = !engine.on;
@@ -433,6 +443,8 @@ function renderEngine() {
       ev.className = 'eval';
       ev.textContent = formatScore(l.score, engine.target);
       li.append(ev, pvToSan(engine.target, l.pv));
+      const fen = engine.target, uci = l.pv[0];
+      li.onclick = () => { if (A && uci && A.fens[A.idx] === fen) analysisMove(uci.slice(0, 2), uci.slice(2, 4), uci[4] || 'q'); };
       return li;
     });
     if (!items.length && fresh && !engine.searching) {
@@ -445,13 +457,6 @@ function renderEngine() {
   }
   drawShapes();
 }
-
-$('#engine-toggle').onclick = () => {
-  engine.on = !engine.on;
-  if (engine.on) analyze(engine.target, true);
-  else if (engine.searching) engine.worker.postMessage('stop');
-  scheduleEngineRender();
-};
 
 $('#engine-depth').onchange = e => {
   engine.maxDepth = +e.target.value;
@@ -544,7 +549,15 @@ $('#nav-next').onclick = () => studyNode?.children[0] && studyGo(studyNode.child
 $('#nav-last').onclick = () => studyNode && studyLast();
 
 document.addEventListener('keydown', e => {
-  if (mode !== 'study' || !studyNode || e.target.tagName === 'SELECT') return;
+  if (e.target.tagName === 'SELECT') return;
+  if (A) {
+    if (e.key === 'ArrowLeft') $('#an-prev').click();
+    else if (e.key === 'ArrowRight') $('#an-next').click();
+    else return;
+    e.preventDefault();
+    return;
+  }
+  if (mode !== 'study' || !studyNode) return;
   if (e.key === 'ArrowLeft') { if (studyNode.parent) studyGo(studyNode.parent); }
   else if (e.key === 'ArrowRight') { if (studyNode.children[0]) studyGo(studyNode.children[0]); }
   else if (e.key === 'Home') studyGo(games[gi].root);
@@ -637,15 +650,22 @@ function advance() {
   }, T.idx < 2 ? 300 : 500);
 }
 
+// Chessground may report castling as king-takes-rook (e1h1); chess.js expects the king's destination (e1g1).
+function castleDest(fen, orig, dest) {
+  const piece = new Chess(fen).get(orig);
+  if (piece && piece.type === 'k' && orig[0] === 'e' && 'ah'.includes(dest[0]) && dest[1] === orig[1]) {
+    return (dest[0] === 'h' ? 'g' : 'c') + dest[1];
+  }
+  return dest;
+}
+
 function onUserMove(orig, dest) {
+  if (A) return analysisMove(orig, dest);
   if (!T || mode === 'study' || T.done) return;
   const L = curLine();
   const expected = L.path[T.idx];
   const node = curNode();
-  const piece = new Chess(node.fen).get(orig);
-  if (piece && piece.type === 'k' && orig[0] === 'e' && 'ah'.includes(dest[0]) && dest[1] === orig[1]) {
-    dest = (dest[0] === 'h' ? 'g' : 'c') + dest[1];
-  }
+  dest = castleDest(node.fen, orig, dest);
   if (orig === expected.from && dest === expected.to) {
     T.idx++;
     T.lastUser = T.idx - 1;
@@ -711,9 +731,107 @@ $('#btn-next').onclick = () => {
   startLine(nextLine());
 };
 
+// ---------- analysis ----------
+
+// Free analysis keeps its own line of moves; the study/training state is left untouched and redrawn on exit.
+let A = null;
+
+function basePosition() {
+  if (mode === 'study') return studyNode && { node: studyNode, orientation: games[gi].orientation };
+  return T && { node: curNode(), orientation: curLine().game.orientation };
+}
+
+function openAnalysis() {
+  const base = basePosition();
+  if (!base) return;
+  if (T) T.token = ++tokenSeq;
+  const { node } = base;
+  A = { fens: [node.fen], moves: [], idx: 0, orientation: base.orientation, baseLast: node.from ? { from: node.from, to: node.to } : null };
+  engine.on = true;
+  $('#study-panel').hidden = true;
+  $('#train-panel').hidden = true;
+  $('#analysis-panel').hidden = false;
+  const btn = $('#analysis-toggle');
+  btn.textContent = mode === 'study' ? 'Torna allo studio' : 'Torna al training';
+  btn.classList.add('active');
+  showAnalysisPos(true);
+}
+
+function closeAnalysis(restore) {
+  A = null;
+  engine.on = false;
+  if (engine.searching) engine.worker.postMessage('stop');
+  $('#analysis-panel').hidden = true;
+  $('#study-panel').hidden = mode !== 'study';
+  $('#train-panel').hidden = mode === 'study';
+  const btn = $('#analysis-toggle');
+  btn.textContent = 'Analisi';
+  btn.classList.remove('active');
+  scheduleEngineRender();
+  if (!restore) return;
+  if (mode === 'study') studyGo(studyNode);
+  else if (T) {
+    showTrainPos();
+    if (!T.done) advance();
+  }
+}
+
+function showAnalysisPos(force = false) {
+  const fen = A.fens[A.idx];
+  const turn = COLOR_NAME[fen.split(' ')[1]];
+  const last = A.idx ? A.moves[A.idx - 1] : A.baseLast;
+  cg.set({
+    orientation: A.orientation,
+    fen,
+    turnColor: turn,
+    lastMove: last ? [last.from, last.to] : undefined,
+    check: new Chess(fen).inCheck(),
+    movable: { color: turn, dests: destsFor(fen) },
+  });
+  setShapes([]);
+  analyze(fen, force);
+  renderAnalysisMoves();
+}
+
+function analysisMove(orig, dest, promotion = 'q') {
+  const fen = A.fens[A.idx];
+  const chess = new Chess(fen);
+  let mv;
+  try { mv = chess.move({ from: orig, to: castleDest(fen, orig, dest), promotion }); } catch { showAnalysisPos(); return; }
+  A.fens = [...A.fens.slice(0, A.idx + 1), chess.fen()];
+  A.moves = [...A.moves.slice(0, A.idx), { san: mv.san, from: mv.from, to: mv.to, color: mv.color, n: +fen.split(' ')[5] }];
+  A.idx++;
+  showAnalysisPos();
+}
+
+function renderAnalysisMoves() {
+  const box = $('#an-moves');
+  if (!A.moves.length) {
+    const hint = document.createElement('span');
+    hint.className = 'empty';
+    hint.textContent = 'Muovi liberamente i pezzi di entrambi i colori, oppure tocca una linea di Stockfish per giocarne la prima mossa.';
+    box.replaceChildren(hint);
+  } else {
+    box.replaceChildren(...A.moves.flatMap((m, k) => {
+      const el = document.createElement('span');
+      el.className = 'move' + (k + 1 === A.idx ? ' current' : '');
+      el.textContent = m.color === 'w' ? `${m.n}. ${m.san}` : k === 0 ? `${m.n}... ${m.san}` : m.san;
+      el.onclick = () => { A.idx = k + 1; showAnalysisPos(); };
+      return [el, ' '];
+    }));
+  }
+  $('#an-prev').disabled = A.idx === 0;
+  $('#an-next').disabled = A.idx === A.moves.length;
+}
+
+$('#analysis-toggle').onclick = () => (A ? closeAnalysis(true) : openAnalysis());
+$('#an-prev').onclick = () => { if (A && A.idx > 0) { A.idx--; showAnalysisPos(); } };
+$('#an-next').onclick = () => { if (A && A.idx < A.moves.length) { A.idx++; showAnalysisPos(); } };
+
 // ---------- modes & loading ----------
 
 function setMode(m) {
+  if (A) closeAnalysis(false);
   mode = m;
   for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('active', b.dataset.mode === m);
   $('#study-panel').hidden = m !== 'study';
