@@ -46,7 +46,7 @@
   [hidden] { display: none !important; }
   .row { display: flex; gap: 6px; flex-wrap: wrap; }
   #moves {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+    position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
     max-height: 42vh; overflow-y: auto;
   }
   .move { display: inline-block; padding: 1px 4px; margin: 1px 0; border-radius: 4px; cursor: pointer; }
@@ -519,7 +519,7 @@ function studyGo(node) {
   setShapes(node.shapes);
   for (const el of nodeEls.values()) el.classList.remove('current');
   const el = nodeEls.get(node);
-  if (el) { el.classList.add('current'); el.scrollIntoView({ block: 'nearest' }); }
+  if (el) { el.classList.add('current'); scrollIntoList(el, $('#moves')); }
   const box = $('#study-comment');
   box.replaceChildren();
   if (node.comments.length) {
@@ -535,6 +535,13 @@ function studyGo(node) {
     empty.textContent = node.parent ? 'Nessun commento su questa mossa.' : g.name;
     box.append(empty);
   }
+}
+
+// Scroll only the move list: el.scrollIntoView() would also scroll the page and push the board off screen on phones.
+function scrollIntoList(el, box) {
+  const top = el.offsetTop, bottom = top + el.offsetHeight;
+  if (top < box.scrollTop) box.scrollTop = top;
+  else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
 }
 
 function studyLast() {
