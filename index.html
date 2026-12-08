@@ -117,8 +117,8 @@
   </nav>
   <div id="pickers">
     <select id="repertoire">
-      <option value="study.pgn">Dragone accelerato</option>
-      <option value="kid.pgn">Est-Indiana</option>
+      <option value="study.pgn" data-trunk="e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 Nc3 Bg7 Be3 Nf6">Dragone accelerato</option>
+      <option value="kid.pgn" data-trunk="d4 Nf6 c4 g6">Est-Indiana</option>
     </select>
     <select id="chapter"></select>
   </div>
@@ -648,8 +648,26 @@ function nextLine() {
   return q.left.pop();
 }
 
+// The opening moves shared by the repertoire (data-trunk) are not replayed: lines that go through the
+// trunk start right after it; the few that never reach it (other move orders) start from move 1.
+let trunk = [];
+const posKey = fen => fen.split(' ').slice(0, 4).join(' ');
+
+function trunkOf(moves) {
+  const chess = new Chess();
+  const keys = [posKey(chess.fen())];
+  for (const san of (moves || '').split(/\s+/).filter(Boolean)) {
+    chess.move(san);
+    keys.push(posKey(chess.fen()));
+  }
+  return keys;
+}
+
 function startLine(line) {
-  Object.assign(T, { line, idx: 0, errors: 0, lastUser: -1, hint: null, done: false, showComments: false, token: ++tokenSeq });
+  const passes = trunk.slice(1).every((key, j) => line.path[j] && posKey(line.path[j].fen) === key);
+  const start = passes ? trunk.length - 1 : 0;
+  Object.assign(T, { line, start, idx: start, errors: 0, hint: null, done: false, showComments: false, token: ++tokenSeq });
+  T.lastUser = lastUserMoveBefore(start);
   $('#train-info').textContent = T.queues
     ? `Training misto · Linea ${T.count}`
     : `${line.game.name} · Linea ${T.i + 1}/${T.lines.length}` + (T.round > 1 ? ` · giro ${T.round}` : '');
@@ -668,7 +686,7 @@ function showTrainPos() {
   T.showComments = false;
   renderComments();
   $('#train-moves').textContent = L.path.slice(0, T.idx).map((n, i) => moveLabel(n, i === 0)).join(' ');
-  $('#btn-back').disabled = lastUserMoveBefore(T.idx) < 0;
+  $('#btn-back').disabled = lastUserMoveBefore(T.idx) < T.start;
 }
 
 function lastUserMoveBefore(idx) {
@@ -682,7 +700,7 @@ function lastUserMoveBefore(idx) {
 function trainBack() {
   if (!T || A) return;
   const i = lastUserMoveBefore(T.idx);
-  if (i < 0) return;
+  if (i < T.start) return;
   T.token = ++tokenSeq;
   Object.assign(T, { idx: i, done: false, hint: null, lastUser: lastUserMoveBefore(i) });
   setStatus(`Sei tornato indietro: tocca a te (${COLOR_IT[curLine().user]}).`, '');
@@ -1041,6 +1059,7 @@ async function loadRepertoire(file) {
     const res = await fetch(file);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     games = parsePgn(await res.text());
+    trunk = trunkOf([...$('#repertoire').options].find(o => o.value === file)?.dataset.trunk);
   } catch (err) {
     $('#loading').hidden = false;
     $('#loading').textContent = `Impossibile caricare il repertorio: ${err.message}`;
